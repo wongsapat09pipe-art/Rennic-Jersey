@@ -32,6 +32,10 @@
  */
 
 // ── CONFIG ────────────────────────────────────────────────────────
+// ช่องทางเก่าของโหมด "โอน + แนบสลิป" (updateQty / append Order แบบไม่ต้องล็อกอิน)
+// ปิดเป็นค่าเริ่มต้น เพราะโหมดรับเงินอัตโนมัติไม่ต้องใช้ — เปิดเฉพาะเมื่อกลับไปใช้โหมด manual:
+// ตั้ง Script Property  LEGACY_MANUAL_MODE = 1
+function legacyManualEnabled_() { return prop_('LEGACY_MANUAL_MODE') === '1'; }
 function prop_(k) { return PropertiesService.getScriptProperties().getProperty(k) || ''; }
 
 var TG_TOKEN = prop_('TG_TOKEN');
@@ -228,8 +232,8 @@ function doPost(e) {
       return out({ status: 'ok' });
     }
 
-    // ── โหมดเดิม (โอน+แนบสลิป): ตัดสต็อกจากหน้าเว็บ ──
-    if (b.action === 'updateQty') {
+    // ── โหมดเดิม (โอน+แนบสลิป): ตัดสต็อกจากหน้าเว็บ — ใช้ได้เฉพาะเมื่อตั้ง LEGACY_MANUAL_MODE=1 (ไม่งั้นตกลงไปเป็น admin-only ด้านล่าง) ──
+    if (b.action === 'updateQty' && legacyManualEnabled_()) {
       var s = ss.getSheetByName(b.sheet || 'Store');
       var rows = s.getDataRange().getValues();
       var ri = -1;
@@ -246,7 +250,7 @@ function doPost(e) {
       return out({ status: 'ok', qty: q });
     }
 
-    if (b.action === 'append' && b.sheet === 'Order') {
+    if (b.action === 'append' && b.sheet === 'Order' && legacyManualEnabled_()) {
       var d = b.data;
       if (!Array.isArray(d) || d.length < 6) return out({ status: 'error', message: 'invalid order data' });
       var phone = String(d[2] || '').trim();

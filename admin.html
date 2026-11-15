@@ -385,7 +385,7 @@
 
       <div class="table-card">
         <div class="table-header">
-          <div class="table-title">📋 สินค้าทั้งหมด (จาก Sheet1)</div>
+          <div class="table-title">📋 สินค้าทั้งหมด (จากแท็บ Products)</div>
           <button class="btn btn-outline btn-sm" onclick="loadSheet1Products()">🔄 รีเฟรช</button>
         </div>
         <div class="tbl-wrap"><table><thead><tr><th>#</th><th>ชื่อสินค้า</th><th>ต้นทุน</th><th>สถานะ</th><th>ในร้าน</th><th>จัดการ</th></tr></thead><tbody id="store-manage-table"></tbody></table></div>
@@ -485,7 +485,7 @@
 
 <script>
 const GAS_URL = "https://script.google.com/macros/s/AKfycbywuaBCZcyp1ZN8_Vc_XPF2jrG_Y490xSy9lE90-tVkqPljW4WoNH2biKMKOnqQAFGB/exec";
-const SHEET_MAIN = "Sheet1";
+const SHEET_MAIN = "Products", SHEET_EXP = "Expenses", SHEET_SUM = "Summary";
 
 // ── AUTH: แนบ idToken ของแอดมินไปกับทุก request ที่ยิงไปหา GAS_URL โดยอัตโนมัติ ──
 // (ไม่ต้องแก้ fetch(GAS_URL...) ที่มีอยู่เดิมทุกจุดในไฟล์นี้เลย)
@@ -521,43 +521,42 @@ function setSt(s){
 
 async function loadData(){
   setSt("...");
-  const cached=localStorage.getItem('rj_dashboard_cache');
-  if(cached){try{const c=JSON.parse(cached);parseJ(c.data);parseJip(c.data);renderAll();setSt("ok");document.getElementById("stxt").textContent="โหลดจาก cache...";}catch(e){}}
+  const cached=localStorage.getItem('rj_dashboard_cache2');
+  if(cached){try{const c=JSON.parse(cached);parseJ(c.p);parseSum(c.s);parseJip(c.e);renderAll();setSt("ok");document.getElementById("stxt").textContent="โหลดจาก cache...";}catch(e){}}
   try{
-    const r1=await fetch(GAS_URL+"?action=read&sheet="+encodeURIComponent(SHEET_MAIN)).then(r=>r.json());
-    if(r1.status==="ok"){localStorage.setItem('rj_dashboard_cache',JSON.stringify({data:r1.data,ts:Date.now()}));parseJ(r1.data);parseJip(r1.data);setSt("ok");}
-    else throw new Error(r1.message||"ดึงข้อมูลไม่ได้");
+    const rd=sh=>fetch(GAS_URL+"?action=read&sheet="+encodeURIComponent(sh)).then(r=>r.json());
+    const [p,e,sm]=await Promise.all([rd(SHEET_MAIN),rd(SHEET_EXP),rd(SHEET_SUM).catch(()=>({status:"ok",data:[]}))]);
+    if(p.status!=="ok")throw new Error(p.message||"ดึงข้อมูลสินค้าไม่ได้");
+    if(e.status!=="ok")throw new Error(e.message||"ดึงข้อมูลรายจ่ายไม่ได้");
+    const sd=sm.status==="ok"?sm.data:[];
+    localStorage.setItem('rj_dashboard_cache2',JSON.stringify({p:p.data,e:e.data,s:sd,ts:Date.now()}));
+    parseJ(p.data);parseSum(sd);parseJip(e.data);setSt("ok");
   }catch(e){setSt("err");toast("⚠️ ดึงข้อมูลไม่ได้: "+e.message);return;}
   renderAll();
 }
 
+// Products: แถว 1 = หัวตาราง, ข้อมูลเริ่มแถว 2 (A โพสต์, B ชื่อ, C ต้นทุน, D ขาย, E กำไร(สูตร), F ส่ง, G หมายเหตุ)
 function parseJ(raw){
-  if(raw.length>1){
-    let sr=raw[1];
-    for(let i=0;i<Math.min(raw.length,5);i++){if(n(raw[i][7])>0){sr=raw[i];break;}}
-    summaryData.profit    = n(sr[7])||0;
-    summaryData.cash      = n(sr[8])||summaryData.cash;
-    summaryData.totalCost = n(sr[9])||summaryData.totalCost;
-    summaryData.totalSell = n(sr[10])||summaryData.totalSell;
-    summaryData.eom       = n(sr[11])||summaryData.eom;
-    summaryData.jipTotal  = n(sr[13])||0;
-  }
-  let dataStart=0;
-  for(let i=0;i<raw.length;i++){const v=String(raw[i][0]).toUpperCase().trim();if(v==="TRUE"||v==="FALSE"){dataStart=i;break;}}
-  jerseys=raw.slice(dataStart)
-    .filter(r=>r[1]!==undefined&&r[1]!==null&&String(r[1]).trim()!=="")
-    .map((r,i)=>({
-      _row:dataStart+i+1,
-      posted:String(r[0]).toUpperCase().trim()==="TRUE",
-      name:String(r[1]||"").trim(),
-      cost:n(r[2]),sell:n(r[3]),profit:n(r[4]),ship:n(r[5]),inst:String(r[6]||"")
-    }));
+  jerseys=[];
+  raw.forEach((r,i)=>{
+    if(i===0||r[1]===undefined||r[1]===null||String(r[1]).trim()==="")return;
+    const cost=n(r[2]),sell=n(r[3]);
+    jerseys.push({_row:i+1,posted:String(r[0]).toUpperCase().trim()==="TRUE",name:String(r[1]).trim(),
+      cost,sell,profit:sell>0?sell-cost:-cost,ship:n(r[5]),inst:String(r[6]||"")});
+  });
 }
-
+// Summary: B2 กำไร, B3 เงินเริ่มต้น, B4 ต้นทุน, B5 ยอดขาย, B6 เงินสิ้นเดือน, B7 จิปาถะ
+function parseSum(raw){
+  const g=i=>n((raw[i]||[])[1])||0;
+  summaryData={profit:g(1),cash:g(2),totalCost:g(3),totalSell:g(4),eom:g(5),jipTotal:g(6)};
+}
+// Expenses: A วันที่, B รายการ, C จำนวนเงิน, D หมวด, E หมายเหตุ
 function parseJip(raw){
-  jipathas=raw
-    .filter(r=>r[12]&&String(r[12]).trim()!==""&&String(r[12]).trim()!=="จิปาถะ"&&n(r[13])>0)
-    .map((r,i)=>({_row:i+1,name:String(r[12]||"").trim(),price:n(r[13]),note:""}));
+  jipathas=[];
+  raw.forEach((r,i)=>{
+    if(i===0||!r[1]||String(r[1]).trim()===""||!(n(r[2])>0))return;
+    jipathas.push({_row:i+1,name:String(r[1]).trim(),price:n(r[2]),note:String(r[4]||"")});
+  });
 }
 
 function renderAll(){renderOverview();renderStock();renderSold();renderFinance();renderJipatha();}
@@ -655,10 +654,23 @@ function renderJipatha(){
 }
 
 async function saveJip(){
-  toast("💡 กรุณาเพิ่มจิปาถะตรงใน Google Sheet คอลัมน์ M-N แล้วกด รีเฟรช");
+  const name=document.getElementById("jn").value.trim(),price=n(document.getElementById("jp").value),note=document.getElementById("jt").value.trim();
+  if(!name||!(price>0)){toast("กรุณาใส่ชื่อรายการและราคา");return;}
+  const d=new Date(),date=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+  try{
+    const r=await fetch(GAS_URL,{method:"POST",body:JSON.stringify({action:"append",sheet:SHEET_EXP,data:[date,name,price,"จิปาถะ",note]})}).then(r=>r.json());
+    if(r.status!=="ok")throw new Error(r.message||"error");
+  }catch(e){toast("⚠️ บันทึกไม่สำเร็จ");return;}
+  ["jn","jp","jt"].forEach(id=>document.getElementById(id).value="");
+  toast("✅ บันทึกแล้ว");loadData();
 }
 async function delJip(row){
-  jipathas=jipathas.filter(r=>r._row!==row);renderJipatha();renderOverview();renderFinance();toast("🗑️ ลบรายการแล้ว");
+  if(!confirm("ลบรายการนี้ออกจาก Google Sheet?"))return;
+  try{
+    const r=await fetch(GAS_URL,{method:"POST",body:JSON.stringify({action:"delete",sheet:SHEET_EXP,row})}).then(r=>r.json());
+    if(r.status!=="ok")throw new Error(r.message||"error");
+  }catch(e){toast("⚠️ ลบไม่สำเร็จ");return;}
+  toast("🗑️ ลบรายการแล้ว");loadData();
 }
 
 function openAdd(){
@@ -684,11 +696,10 @@ async function saveItem(){
   const data=[posted?"TRUE":"FALSE",name,cost,sell||"",profit,ship||"",inst];
   try{
     const body=editIdx>0?{action:"update",sheet:SHEET_MAIN,row:editIdx,data}:{action:"append",sheet:SHEET_MAIN,data};
-    await fetch(GAS_URL,{method:"POST",body:JSON.stringify(body)}).then(r=>r.json());
-  }catch(e){toast("⚠️ บันทึกลง Sheet ไม่สำเร็จ");}
-  if(editIdx>0){const i=jerseys.findIndex(x=>x._row===editIdx);if(i>=0)jerseys[i]={...jerseys[i],posted,name,cost,sell,profit,ship,inst};}
-  else jerseys.push({_row:jerseys.reduce((m,r)=>Math.max(m,r._row),3)+1,posted,name,cost,sell,profit,ship,inst});
-  closeModal();renderAll();toast("✅ บันทึกและอัพเดท Sheet แล้ว");
+    const r=await fetch(GAS_URL,{method:"POST",body:JSON.stringify(body)}).then(r=>r.json());
+    if(r.status!=="ok")throw new Error(r.message||"error");
+  }catch(e){toast("⚠️ บันทึกลง Sheet ไม่สำเร็จ");return;}
+  closeModal();toast("✅ บันทึกและอัพเดท Sheet แล้ว");loadData();
 }
 
 function showSection(name){
@@ -834,16 +845,16 @@ async function loadSheet1Products(){
   tb.innerHTML='<tr><td colspan="6" style="text-align:center;padding:20px;color:var(--earth-muted)">⏳ กำลังโหลด...</td></tr>';
   try{
     const [r1,r2]=await Promise.all([
-      fetch(GAS_URL+'?action=read&sheet=Sheet1').then(r=>r.json()),
+      fetch(GAS_URL+'?action=read&sheet='+SHEET_MAIN).then(r=>r.json()),
       fetch(GAS_URL+'?action=read&sheet=Store').then(r=>r.json()).catch(()=>({status:'ok',data:[]}))
     ]);
     if(r1.status==='ok'){
-      let dataStart=0;
-      for(let i=0;i<r1.data.length;i++){const v=String(r1.data[i][0]).toUpperCase().trim();if(v==='TRUE'||v==='FALSE'){dataStart=i;break;}}
+      const dataStart=1;
       sheet1Products=r1.data.slice(dataStart)
-        .filter(r=>r[1]&&String(r[1]).trim())
-        .map((r,i)=>({
-          _row:dataStart+i+1,name:String(r[1]||'').trim(),cost:parseFloat(r[2])||0,
+        .map((r,i)=>({r,i}))
+        .filter(({r})=>r[1]&&String(r[1]).trim())
+        .map(({r,i})=>({
+          _row:i+2,name:String(r[1]||'').trim(),cost:parseFloat(r[2])||0,
           sell:parseFloat(r[3])>0?parseFloat(r[3]):parseFloat(r[2])||0,
           soldPrice:parseFloat(r[3])||0,sold:parseFloat(r[3])>0,ship:parseFloat(r[5])||0,note:String(r[6]||'').trim()
         }));

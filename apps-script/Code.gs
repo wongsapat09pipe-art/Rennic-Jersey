@@ -307,9 +307,20 @@ function doPost(e) {
 
     var s2 = ss.getSheetByName(b.sheet || 'Sheet1');
     if (!s2) return out({ status: 'error', message: 'no sheet: ' + b.sheet });
-    if (b.action === 'append') { s2.appendRow(b.data); return out({ status: 'ok' }); }
+    var isProducts = s2.getName() === 'Products';
+    if (b.action === 'append') {
+      var rowData = b.data.slice();
+      if (isProducts) rowData[4] = '';
+      s2.appendRow(rowData);
+      if (isProducts) { var lr = s2.getLastRow(); s2.getRange(lr, 5).setFormula('=IF(D' + lr + '>0,D' + lr + '-C' + lr + ',-C' + lr + ')'); }
+      return out({ status: 'ok' });
+    }
     if (b.action === 'update') {
-      b.data.forEach(function (v, i) { s2.getRange(b.row, i + 1).setValue(v); });
+      if (isProducts && b.row < 2) return out({ status: 'error', message: 'bad row' });
+      b.data.forEach(function (v, i) {
+        if (isProducts && i === 4) return; // กำไรเป็นสูตร ไม่เขียนทับ
+        s2.getRange(b.row, i + 1).setValue(v);
+      });
       return out({ status: 'ok' });
     }
     if (b.action === 'delete') { s2.deleteRow(b.row); return out({ status: 'ok' }); }
